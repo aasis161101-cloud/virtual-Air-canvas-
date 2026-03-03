@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>AIR CANVAS — Gesture Drawing</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet"/>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+<style>
+/*
+  DESIGN: Dark industrial terminal aesthetic
+  Fonts:  Bebas Neue (display) + Outfit (body)
+  Palette: Near-black base, amber accent, teal highlights
+*/
+:root{
+  --ink:     #080a0f;
+  --ink2:    #0e1118;
+  --panel:   #111520;
+  --edge:    rgba(255,255,255,.07);
+  --edge2:   rgba(255,255,255,.14);
+  --amber:   #f5a623;
+  --amber2:  #ffca5f;
+  --teal:    #00d4b4;
+  --red:     #ff4757;
+  --text:    #e8eaf2;
+  --muted:   rgba(232,234,242,.4);
+  --fD:      'Bebas Neue', sans-serif;
+  --fB:      'Outfit', sans-serif;
+  --r:       10px;
+  --r2:      16px;
+  --t:       .18s cubic-bezier(.4,0,.2,1);
+  --ga:      0 0 20px rgba(245,166,35,.45);
+  --gt:      0 0 20px rgba(0,212,180,.45);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden;background:var(--ink);color:var(--text);font-family:var(--fB)}
+body{cursor:none;user-select:none;-webkit-user-select:none}
+
+/* ─── BOOT ─── */
+#boot{
+  position:fixed;inset:0;z-index:9000;background:var(--ink);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;
+  transition:opacity .6s ease,visibility .6s;
+}
+#boot.away{opacity:0;visibility:hidden;pointer-events:none}
+.blogo{font-family:var(--fD);font-size:clamp(3rem,8vw,6rem);letter-spacing:6px;text-shadow:0 0 60px rgba(245,166,35,.25)}
+.blogo em{color:var(--amber);font-style:normal}
+.btrack{width:240px;height:2px;background:rgba(255,255,255,.06);border-radius:99px;overflow:hidden}
+.bbar{height:100%;width:0;background:linear-gradient(90deg,var(--amber),var(--teal));transition:width .25s ease}
+.bmsg{font-size:.7rem;letter-spacing:3px;text-transform:uppercase;color:var(--muted)}
+
+/* ─── CUSTOM CURSOR ─── */
+#cur{
+  position:fixed;width:12px;height:12px;border-radius:50%;background:var(--amber);
+  pointer-events:none;z-index:8000;transform:translate(-50%,-50%);
+  box-shadow:var(--ga);transition:width .12s,height .12s,background .2s;
+}
+#ring{
+  position:fixed;width:36px;height:36px;border-radius:50%;
+  border:1px solid rgba(245,166,35,.3);pointer-events:none;z-index:7999;
+  transform:translate(-50%,-50%);transition:width .15s,height .15s;
+}
+
+/* ─── LAYOUT ─── */
+#app{position:fixed;inset:0;display:flex;flex-direction:column}
+
+/* ─── TOPBAR ─── */
+#top{
+  height:52px;flex-shrink:0;padding:0 18px;
+  display:flex;align-items:center;gap:10px;
+  background:var(--panel);border-bottom:1px solid var(--edge);z-index:200;
+}
+.logo{font-family:var(--fD);font-size:1.4rem;letter-spacing:3px;white-space:nowrap}
+.logo em{color:var(--amber);font-style:normal}
+.sep{width:1px;height:22px;background:var(--edge2);flex-shrink:0}
+.spc{flex:1}
+
+/* gesture badge */
+#badge{
+  display:flex;align-items:center;gap:7px;
+  background:var(--ink2);border:1px solid var(--edge);
+  border-radius:99px;padding:5px 14px;
+  font-size:.68rem;letter-spacing:1.5px;text-transform:uppercase;
+  color:var(--muted);transition:border-color .25s,color .25s;
+}
+#badge.draw{border-color:var(--amber);color:var(--amber)}
+#badge.erase{border-color:var(--red);color:var(--red)}
+#badge.move{border-color:var(--teal);color:var(--teal)}
+.bdot{width:6px;height:6px;border-radius:50%;background:currentColor;flex-shrink:0}
+.bdot.blink{animation:bl 1s ease infinite}
+@keyframes bl{0%,100%{opacity:1}50%{opacity:.15}}
+
+/* icon buttons */
+.ib{
+  width:34px;height:34px;border-radius:var(--r);
+  border:1px solid var(--edge);background:transparent;
+  color:var(--muted);cursor:pointer;
+  display:flex;align-items:center;justify-content:center;
+  transition:var(--t);font-size:.85rem;position:relative;flex-shrink:0;
+}
+.ib:hover{border-color:var(--edge2);color:var(--text);background:rgba(255,255,255,.04)}
+.ib.on{border-color:var(--amber);color:var(--amber)}
+.ib.red{border-color:rgba(255,71,87,.3);color:var(--red)}
+.ib.red:hover{border-color:var(--red);background:rgba(255,71,87,.06)}
+/* tooltip */
+.tp{
+  position:absolute;bottom:calc(100%+7px);left:50%;transform:translateX(-50%);
+  background:var(--ink2);border:1px solid var(--edge2);border-radius:6px;
+  padding:4px 9px;font-size:.62rem;letter-spacing:1px;text-transform:uppercase;
+  white-space:nowrap;color:var(--text);opacity:0;pointer-events:none;transition:opacity .15s;
+}
+.ib:hover .tp{opacity:1}
+
+/* ─── MAIN ─── */
+#main{flex:1;position:relative;overflow:hidden}
+#cvs{position:absolute;inset:0;width:100%;height:100%;cursor:none;display:block}
+
+/* ─── GESTURE CURSOR ─── */
+#gc{
+  position:absolute;border-radius:50%;pointer-events:none;z-index:100;
+  transform:translate(-50%,-50%);display:none;
+  transition:width .1s,height .1s,border-color .15s;
+}
+#gc.draw{
+  background:radial-gradient(circle,rgba(245,166,35,.85) 8%,rgba(245,166,35,.12) 60%,transparent 100%);
+  box-shadow:0 0 0 2px rgba(245,166,35,.25),var(--ga);
+  animation:gp 1.2s ease infinite;
+}
+#gc.erase{background:transparent;border:2px dashed rgba(255,71,87,.65);box-shadow:0 0 14px rgba(255,71,87,.25)}
+#gc.move{background:transparent;border:1.5px solid rgba(0,212,180,.5);box-shadow:var(--gt)}
+@keyframes gp{0%,100%{transform:translate(-50%,-50%) scale(1)}50%{transform:translate(-50%,-50%) scale(1.14)}}
+
+/* ─── SIDEBAR ─── */
+#sb{
+  position:absolute;right:14px;top:50%;transform:translateY(-50%);
+  z-index:300;display:flex;flex-direction:column;gap:8px;
+  animation:sbin .5s .1s both cubic-bezier(.34,1.56,.64,1);
+}
+@keyframes sbin{from{opacity:0;transform:translateY(-50%) translateX(48px)}to{opacity:1;transform:translateY(-50%) translateX(0)}}
+.sc{
+  background:var(--panel);border:1px solid var(--edge);border-radius:var(--r2);
+  padding:12px 10px;display:flex;flex-direction:column;align-items:center;gap:8px;
+}
+.slbl{font-size:.52rem;letter-spacing:2.5px;text-transform:uppercase;color:var(--muted);padding-bottom:5px;border-bottom:1px solid var(--edge);width:100%;text-align:center}
+/* color swatch */
+.sw{
+  width:28px;height:28px;border-radius:50%;cursor:pointer;
+  border:2px solid transparent;transition:var(--t);position:relative;flex-shrink:0;
+}
+.sw:hover{transform:scale(1.2)}
+.sw.on{border-color:#fff}
+/* tooltip on right side for swatches */
+.sw .tp{bottom:auto;top:50%;left:calc(100%+10px);transform:translateY(-50%)}
+.sw:hover .tp{opacity:1}
+/* tool btn */
+.tb2{
+  width:36px;height:36px;border-radius:var(--r);
+  border:1px solid var(--edge);background:transparent;
+  color:var(--muted);cursor:pointer;
+  display:flex;align-items:center;justify-content:center;
+  transition:var(--t);position:relative;flex-shrink:0;
+}
+.tb2:hover{border-color:var(--edge2);color:var(--text);background:rgba(255,255,255,.04)}
+.tb2.on{border-color:var(--amber);color:var(--amber)}
+.tb2.er:hover{border-color:var(--red);color:var(--red)}
+.tb2 .tp{bottom:auto;top:50%;right:calc(100%+10px);left:auto;transform:translateY(-50%)}
+.tb2:hover .tp{opacity:1}
+/* brush slider */
+.vs{position:relative;width:6px;height:88px;background:rgba(255,255,255,.06);border-radius:99px;cursor:pointer;border:1px solid var(--edge)}
+.vf{position:absolute;bottom:0;left:0;right:0;border-radius:99px;background:linear-gradient(0deg,var(--amber),var(--amber2));transition:height .1s}
+.vh{
+  position:absolute;left:50%;transform:translate(-50%,50%);
+  width:13px;height:13px;border-radius:50%;background:#fff;
+  box-shadow:0 2px 6px rgba(0,0,0,.5);cursor:grab;transition:transform .1s;
+}
+.vh:active{cursor:grabbing;transform:translate(-50%,50%) scale(1.3)}
+.vn{font-size:.58rem;font-family:var(--fD);letter-spacing:1px;color:var(--muted);text-align:center}
+
+/* ─── WEBCAM ─── */
+#cam{
+  position:absolute;bottom:14px;left:14px;z-index:200;
+  width:196px;border-radius:var(--r2);overflow:hidden;
+  border:1px solid var(--edge2);box-shadow:0 8px 32px rgba(0,0,0,.6);
+  transition:transform .2s,opacity .3s;
+}
+#cam:hover{transform:scale(1.03)}
+#cam.hide{opacity:0;pointer-events:none}
+#vid{width:100%;display:block;transform:scaleX(-1)}
+#lmc{position:absolute;inset:0;width:100%;height:100%;transform:scaleX(-1);pointer-events:none}
+.ctag{
+  position:absolute;top:0;left:0;right:0;padding:5px 9px;
+  font-family:var(--fD);font-size:.62rem;letter-spacing:2px;color:var(--amber);
+  background:linear-gradient(180deg,rgba(8,10,15,.85) 0%,transparent 100%);
+}
+.chint{
+  position:absolute;bottom:0;left:0;right:0;padding:5px 9px;text-align:center;
+  font-size:.55rem;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);
+  background:linear-gradient(0deg,rgba(8,10,15,.85) 0%,transparent 100%);
+}
+
+/* ─── GESTURE GUIDE ─── */
+#guide{
+  position:absolute;bottom:14px;left:50%;transform:translateX(-50%);
+  z-index:200;display:flex;gap:5px;flex-wrap:wrap;justify-content:center;
+  animation:gin .5s .6s both;pointer-events:none;
+}
+@keyframes gin{from{opacity:0;transform:translateX(-50%) translateY(14px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}
+.gc2{
+  display:flex;align-items:center;gap:5px;
+  background:rgba(14,17,24,.85);border:1px solid var(--edge);
+  border-radius:99px;padding:4px 10px;
+  font-size:.6rem;letter-spacing:1px;text-transform:uppercase;color:var(--muted);
+  backdrop-filter:blur(8px);white-space:nowrap;
+}
+
+/* ─── TOAST ─── */
+#toasts{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:9500;display:flex;flex-direction:column;align-items:center;gap:5px;pointer-events:none}
+.toast{
+  background:var(--panel);border:1px solid var(--edge2);border-radius:99px;
+  padding:7px 18px;font-size:.7rem;letter-spacing:1px;color:var(--text);
+  animation:tin .3s cubic-bezier(.34,1.56,.64,1) both;
+  box-shadow:0 4px 20px rgba(0,0,0,.5);
+}
+@keyframes tin{from{opacity:0;transform:translateY(10px) scale(.9)}to{opacity:1;transform:none}}
+.toast.out{animation:tout .22s ease forwards}
+@keyframes tout{to{opacity:0;transform:translateY(-7px) scale(.95)}}
+
+/* ─── BG CANVAS ─── */
+#bg{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.35}
+</style>
+</head>
+<body>
+
+<!-- BOOT SCREEN -->
+<div id="boot">
+  <div class="blogo">AIR <em>CANVAS</em></div>
+  <div class="btrack"><div class="bbar" id="bb"></div></div>
+  <div class="bmsg" id="bm">Initializing…</div>
+</div>
+
+<!-- CUSTOM CURSOR -->
+<div id="cur"></div>
+<div id="ring"></div>
+
+<!-- ANIMATED BG -->
+<canvas id="bg"></canvas>
+
+<!-- APP -->
+<div id="app">
+
+  <!-- TOPBAR -->
+  <div id="top">
+    <div class="logo">AIR <em>CANVAS</em></div>
+    <div class="sep"></div>
+
+    <div id="badge">
+      <div class="bdot" id="bdot"></div>
+      <span id="blbl">No Hand</span>
+    </div>
+
+    <div class="spc"></div>
+
+    <button class="ib" id="b-undo" title="Undo">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17A9 9 0 0 0 6.3 9.3L3 13"/></svg>
+      <div class="tp">Undo Ctrl+Z</div>
+    </button>
+    <button class="ib" id="b-redo" title="Redo">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17A9 9 0 0 1 17.7 9.3L21 13"/></svg>
+      <div class="tp">Redo Ctrl+Y</div>
+    </button>
+    <div class="sep"></div>
+    <button class="ib on" id="b-lm" title="Landmarks">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><circle cx="4" cy="6" r="1.5"/><circle cx="20" cy="6" r="1.5"/><circle cx="4" cy="18" r="1.5"/><circle cx="20" cy="18" r="1.5"/><line x1="4" y1="6" x2="12" y2="12"/><line x1="20" y1="6" x2="12" y2="12"/><line x1="4" y1="18" x2="12" y2="12"/><line x1="20" y1="18" x2="12" y2="12"/></svg>
+      <div class="tp">Landmarks</div>
+    </button>
+    <button class="ib on" id="b-cam" title="Camera">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+      <div class="tp">Camera</div>
+    </button>
+    <div class="sep"></div>
+    <button class="ib" id="b-dl" title="Save">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      <div class="tp">Save PNG</div>
+    </button>
+    <button class="ib red" id="b-clr" title="Clear">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+      <div class="tp">Clear All</div>
+    </button>
+  </div>
+
+  <!-- MAIN CANVAS AREA -->
+  <div id="main">
+    <canvas id="cvs"></canvas>
+    <div id="gc"></div>
+
+    <!-- SIDEBAR -->
+    <div id="sb">
+      <!-- Colors -->
+      <div class="sc">
+        <div class="slbl">Color</div>
+        <div id="sw-wrap"></div>
+      </div>
+      <!-- Tools -->
+      <div class="sc">
+        <div class="slbl">Tool</div>
+        <button class="tb2 on" id="b-brush" data-tool="brush">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2z"/><path d="M18 13c-.8.8-6 5-8.5 2.5S6.5 7.5 7 6c.8-2.3 2.5-4 4.5-4s3.5 1.5 4 3.5c.7 2.8-2 3.5-1.5 5.5"/></svg>
+          <div class="tp">Brush  B</div>
+        </button>
+        <button class="tb2 er" id="b-eraser" data-tool="eraser">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20H7L3 16l10-10 7 7-2.5 2.5"/><path d="m6 11 2.5 2.5"/></svg>
+          <div class="tp">Eraser  E</div>
+        </button>
+      </div>
+      <!-- Brush size -->
+      <div class="sc">
+        <div class="slbl">Size</div>
+        <div class="vn" id="szlbl">14</div>
+        <div class="vs" id="vsl">
+          <div class="vf" id="vf"></div>
+          <div class="vh" id="vh"></div>
+        </div>
+        <div class="vn">px</div>
+      </div>
+    </div>
+
+    <!-- WEBCAM PREVIEW -->
+    <div id="cam">
+      <video id="vid" autoplay muted playsinline></video>
+      <canvas id="lmc"></canvas>
+      <div class="ctag">LIVE ●</div>
+      <div class="chint">Tap to hide</div>
+    </div>
+
+    <!-- GESTURE GUIDE -->
+    <div id="guide">
+      <div class="gc2">☝ Draw</div>
+      <div class="gc2">✌ Move</div>
+      <div class="gc2">✊ Erase</div>
+      <div class="gc2">🤏 Color</div>
+    </div>
+  </div>
+</div>
+
+<div id="toasts"></div>
+
+<script>
+'use strict';
+/* ═══════════════════════════════════════════════════════
+   AIR CANVAS — Ground-up stable rewrite
+   Key architecture decisions:
+   1. Majority-vote gesture buffer (8 frames) prevents
+      single-frame misfires from changing gesture state.
+   2. Double EMA (velocity-adaptive) smoother eliminates
+      jitter while remaining responsive to fast movement.
+   3. 4px dead-zone prevents micro-tremor from making spiky
+      lines when hand is nearly still.
+   4. Full state reset when hand disappears from frame.
+   5. Fist = erase while held (continuous), not clear.
+═══════════════════════════════════════════════════════ */
+
+// ── Palette ──────────────────────────────────────────────
+const PAL = [
+  {n:'Amber', h:'#f5a623', g:'rgba(245,166,35,.7)'},
+  {n:'Teal',  h:'#00d4b4', g:'rgba(0,212,180,.7)'},
+  {n:'Rose',  h:'#ff6b8a', g:'rgba(255,107,138,.7)'},
+  {n:'Ice',   h:'#a8d8ff', g:'rgba(168,216,255,.7)'},
+  {n:'Lime',  h:'#b8ff57', g:'rgba(184,255,87,.7)'},
+];
+
+// ── App state ─────────────────────────────────────────────
+const S = {
+  tool:      'brush',  // 'brush' | 'eraser'
+  ci:        0,        // color index
+  sz:        14,       // brush size
+  drawing:   false,
+  showLm:    true,
+  showCam:   true,
+  gestErase: false,    // fist-triggered erase mode
+  undo:      [],
+  redo:      [],
+};
+
+// ── DOM refs ──────────────────────────────────────────────
+const $   = id => document.getElementById(id);
+const cvs = $('cvs'),  ctx = cvs.getContext('2d');
+const bgC = $('bg'),   bgX = bgC.getContext('2d');
+const lmC = $('lmc'),  lmX = lmC.getContext('2d');
+const vid = $('vid');
+const gc  = $('gc');
+const badge = $('badge'), bdot = $('bdot'), blbl = $('blbl');
+const cur = $('cur'), ring = $('ring');
+
+// ── Resize ────────────────────────────────────────────────
+function resize() {
+  const W = window.innerWidth, H = window.innerHeight - 52;
+  cvs.width = W; cvs.height = H;
+  bgC.width = window.innerWidth; bgC.height = window.innerHeight;
+  const cb = $('cam');
+  lmC.width = cb.offsetWidth; lmC.height = cb.offsetHeight;
+  if (S.undo.length) {
+    const img = new Image();
+    img.src = S.undo[S.undo.length-1];
+    img.onload = () => ctx.drawImage(img, 0, 0, W, H);
+  }
+}
+window.addEventListener('resize', resize);
+
+// ── Animated background orbs ──────────────────────────────
+const ORBS = Array.from({length:4}, (_,i) => ({
+  x: Math.random()*window.innerWidth,
+  y: Math.random()*window.innerHeight,
+  r: 130 + Math.random()*180,
+  vx: (Math.random()-.5)*.22,
+  vy: (Math.random()-.5)*.22,
+  c: ['#f5a623','#00d4b4','#ff6b8a','#a8d8ff'][i],
+  ph: Math.random()*Math.PI*2,
+}));
+// Pre-parse hex colors to r,g,b for safe rgba() usage
+ORBS.forEach(o => {
+  const hex = o.c.replace('#','');
+  o.r8 = parseInt(hex.slice(0,2),16);
+  o.g8 = parseInt(hex.slice(2,4),16);
+  o.b8 = parseInt(hex.slice(4,6),16);
+});
+let bgT = 0;
+(function bgLoop(ts) {
+  bgT = ts || 0;
+  bgX.clearRect(0, 0, bgC.width, bgC.height);
+  ORBS.forEach(o => {
+    o.x += o.vx; o.y += o.vy;
+    if (o.x < -o.r) o.x = bgC.width + o.r;
+    if (o.x > bgC.width + o.r) o.x = -o.r;
+    if (o.y < -o.r) o.y = bgC.height + o.r;
+    if (o.y > bgC.height + o.r) o.y = -o.r;
+    const a = (.022 + .009 * Math.sin(bgT * .0007 + o.ph)).toFixed(3);
+    const g = bgX.createRadialGradient(o.x,o.y,0,o.x,o.y,o.r);
+    g.addColorStop(0, `rgba(${o.r8},${o.g8},${o.b8},${a})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    bgX.fillStyle = g;
+    bgX.beginPath(); bgX.arc(o.x,o.y,o.r,0,Math.PI*2); bgX.fill();
+  });
+  requestAnimationFrame(bgLoop);
+})();
+
+// ── Custom cursor ─────────────────────────────────────────
+let rx = 0, ry = 0;
+document.addEventListener('mousemove', e => {
+  cur.style.left = e.clientX+'px'; cur.style.top = e.clientY+'px';
+  rx += (e.clientX - rx) * .14; ry += (e.clientY - ry) * .14;
+});
+(function ringLoop() {
+  ring.style.left = rx+'px'; ring.style.top = ry+'px';
+  requestAnimationFrame(ringLoop);
+})();
+
+// ── Toast ─────────────────────────────────────────────────
+function toast(msg, dur=2100) {
+  const t = document.createElement('div');
+  t.className = 'toast'; t.textContent = msg;
+  $('toasts').appendChild(t);
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 280); }, dur);
+}
+
+// ── Audio ─────────────────────────────────────────────────
+let ac = null;
+function beep(f, d, v=.04) {
+  try {
+    if (!ac) ac = new (window.AudioContext||window.webkitAudioContext)();
+    const o=ac.createOscillator(), g=ac.createGain();
+    o.connect(g); g.connect(ac.destination);
+    o.frequency.value = f;
+    g.gain.setValueAtTime(v, ac.currentTime);
+    g.gain.exponentialRamp
